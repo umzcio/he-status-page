@@ -13,7 +13,7 @@ vi.mock('../db/connection', () => {
   return { __esModule: true, default: pool, pool };
 });
 
-const SECRET = 'a-valid-secret-that-is-long-enough';
+const SECRET = process.env.TEST_JWT_SECRET!;
 const user = { id: 'user-1', email: 'admin@example.edu', role: 'super_admin', token_version: 3 };
 
 describe('backend/src/lib/session', () => {

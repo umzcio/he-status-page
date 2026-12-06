@@ -11,7 +11,7 @@ describe('backend/src/lib/cas URL building', () => {
 
   beforeEach(() => {
     vi.resetModules();
-    process.env = { ...ORIGINAL_ENV, JWT_SECRET: 'a-valid-secret-that-is-long-enough' };
+    process.env = { ...ORIGINAL_ENV, JWT_SECRET: process.env.TEST_JWT_SECRET! };
   });
 
   afterEach(() => {

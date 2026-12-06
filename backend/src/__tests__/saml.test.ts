@@ -36,7 +36,7 @@ vi.mock('../db/connection', () => {
 });
 
 const CONFIGURED_ENV = {
-  JWT_SECRET: 'a-valid-secret-that-is-long-enough',
+  JWT_SECRET: process.env.TEST_JWT_SECRET!,
   SAML_ENTRY_POINT: 'https://idp.example.edu/idp/profile/SAML2/Redirect/SSO',
   SAML_ISSUER: 'https://status.example.edu/saml',
   SAML_IDP_CERT: '-----BEGIN CERTIFICATE-----\\nMIIFAKE\\n-----END CERTIFICATE-----',

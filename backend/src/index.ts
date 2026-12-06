@@ -31,6 +31,8 @@ import { accountClientLimiter } from './lib/loginThrottle';
 import { clientKey } from './lib/clientKey';
 import { requireFirstPartyJson, allowCrossSiteNavigationOnly } from './lib/requestOrigin';
 import logger from './lib/logger';
+import { clearPlaceholderPasswords } from './lib/placeholderScrub';
+import type { Server } from 'http';
 
 dotenv.config({ path: path.join(__dirname, '../../.env') });
 
@@ -216,12 +218,24 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
   });
 });
 
-const server = app.listen(Number(PORT), HOST, () => {
-  logger.info({ host: HOST, port: PORT, env: process.env.NODE_ENV, frontendUrl: process.env.FRONTEND_URL }, 'HE Status API started');
+let server: Server | undefined;
 
-  // Start notification queue processor
-  startNotificationProcessor();
-});
+// Clear any password hash matching a published placeholder before accepting
+// requests (a one-time step; see lib/placeholderScrub.ts). If it can't run,
+// refuse to start rather than serve logins with a known password in place.
+clearPlaceholderPasswords()
+  .then(() => {
+    server = app.listen(Number(PORT), HOST, () => {
+      logger.info({ host: HOST, port: PORT, env: process.env.NODE_ENV, frontendUrl: process.env.FRONTEND_URL }, 'HE Status API started');
+
+      // Start notification queue processor
+      startNotificationProcessor();
+    });
+  })
+  .catch((err) => {
+    logger.fatal({ err }, 'Startup check of stored passwords failed (have the database migrations run?)');
+    process.exit(1);
+  });
 
 // Graceful shutdown
 function shutdown(signal: string) {
@@ -230,6 +244,7 @@ function shutdown(signal: string) {
   // Stop the notification queue processor so no new work is picked up mid-shutdown.
   stopNotificationProcessor();
 
+  if (!server) process.exit(0);
   server.close(async () => {
     logger.info('HTTP server closed');
     try {

@@ -108,7 +108,7 @@ describe('public subscriptions', () => {
     query.mockReset();
     query.mockImplementation(fakeQuery);
     sendEmail.mockClear();
-    process.env = { ...ORIGINAL_ENV, JWT_SECRET: 'a-valid-secret-that-is-long-enough' };
+    process.env = { ...ORIGINAL_ENV, JWT_SECRET: process.env.TEST_JWT_SECRET! };
     delete process.env.TURNSTILE_SECRET_KEY;
     subs = [];
     links = [];

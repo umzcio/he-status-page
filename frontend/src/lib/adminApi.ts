@@ -442,7 +442,6 @@ interface AdminIncidentUpdate {
   status: 'investigating' | 'identified' | 'monitoring' | 'resolved';
   message: string;
   created_at: string;
-  created_by_user_id: string | null;
   created_by_name: string | null;
 }
 

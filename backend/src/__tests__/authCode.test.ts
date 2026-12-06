@@ -26,7 +26,7 @@ describe('backend/src/lib/authCode', () => {
   beforeEach(() => {
     vi.resetModules();
     query.mockReset();
-    process.env = { ...ORIGINAL_ENV, JWT_SECRET: 'a-valid-secret-that-is-long-enough' };
+    process.env = { ...ORIGINAL_ENV, JWT_SECRET: process.env.TEST_JWT_SECRET! };
   });
 
   afterEach(() => {
