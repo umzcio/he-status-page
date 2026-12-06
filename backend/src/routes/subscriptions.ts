@@ -4,7 +4,7 @@ import pool from '../db/connection';
 import type { PoolClient } from 'pg';
 import crypto from 'crypto';
 import { sendEmail, isEmailConfigured } from '../lib/email';
-import { verificationEmail } from '../lib/emailTemplates';
+import { verificationEmail, alreadySubscribedEmail } from '../lib/emailTemplates';
 import { escapeHtml } from '@he-status/shared';
 import { verifyTurnstile } from '../lib/turnstile';
 import { subscriptionLimiter } from '../lib/limiters';
@@ -22,18 +22,44 @@ const SUBSCRIBE_RESPONSE = {
   message: 'Thanks! If this address can receive notifications, a confirmation email is on its way.',
 };
 
-// Verification mail limits. Each address gets at most one verification mail
-// per RECIPIENT_INTERVAL, and the whole site at most GLOBAL_PER_HOUR per hour,
-// however many clients ask. (Per-client limits alone can't stop one address
-// from being mailed repeatedly from many addresses.)
-const RECIPIENT_INTERVAL = '1 hour';
+// Subscription mail limits, applied the same way to every request whatever
+// the address's state (new, pending, unsubscribed or already subscribed), so
+// no limit anyone can observe reveals that state:
+//  - one mail per mailbox per hour. Sub-addresses ("user+anything@") share
+//    their base mailbox's slot, since most domains deliver them to one inbox;
+//  - VERIFICATION_MAIL_PER_HOUR mails per hour site-wide.
+// A slot is only kept when a mail will actually go out: if a later step
+// refuses, the earlier slots are given back.
+const HOUR_MS = 60 * 60 * 1000;
 const GLOBAL_PER_HOUR = parseInt(process.env.VERIFICATION_MAIL_PER_HOUR || '200', 10);
+const mailboxStore = new PgRateLimitStore('verify_mailbox');
+mailboxStore.init({ windowMs: HOUR_MS } as Options);
 const globalMailStore = new PgRateLimitStore('verify_mail');
-globalMailStore.init({ windowMs: 60 * 60 * 1000 } as Options);
+globalMailStore.init({ windowMs: HOUR_MS } as Options);
 
-async function claimGlobalMailSlot(): Promise<boolean> {
-  const { totalHits } = await globalMailStore.increment('all');
-  return totalHits <= GLOBAL_PER_HOUR;
+/** The inbox an address delivers to, for throttling: "user+tag@x.edu" -> "user@x.edu". */
+export function mailboxKey(address: string): string {
+  const at = address.lastIndexOf('@');
+  const local = address.slice(0, at).split('+')[0];
+  return `${local}@${address.slice(at + 1)}`.toLowerCase();
+}
+
+async function claimMailSlots(address: string): Promise<boolean> {
+  const steps: Array<[PgRateLimitStore, string, number]> = [
+    [mailboxStore, mailboxKey(address), 1],
+    [globalMailStore, 'all', GLOBAL_PER_HOUR],
+  ];
+  const taken: Array<[PgRateLimitStore, string]> = [];
+  for (const [store, key, max] of steps) {
+    const { totalHits } = await store.increment(key);
+    if (totalHits > max) {
+      await store.decrement(key);
+      for (const [s, k] of taken) await s.decrement(k);
+      return false;
+    }
+    taken.push([store, key]);
+  }
+  return true;
 }
 
 interface VisibleService {
@@ -121,40 +147,40 @@ router.post('/', subscriptionLimiter, [
 // A verification link always activates exactly the services listed in the
 // email that carried it: every (re)send issues a new token and stores this
 // request's selection with it, replacing any earlier unconfirmed selection.
-// When no mail can be sent (throttled or capped), nothing is changed.
+// An address that is already subscribed gets an "already subscribed" mail
+// instead. Either way the request first passes the same mail limits; when
+// they refuse, nothing is changed and nothing is sent.
 async function processSubscription(email: string, requestedServiceIds: string[]): Promise<void> {
   if (!isEmailConfigured()) return;
 
   const services = await visibleServices(requestedServiceIds);
   if (services.length === 0) return; // never create a subscription that covers nothing
 
+  if (!(await claimMailSlots(email))) return;
+
   const existing = await pool.query(
-    'SELECT id, verified, unsubscribed_at, verification_sent_at FROM subscriptions WHERE lower(email) = $1',
+    'SELECT id, verified, unsubscribed_at, verification_token FROM subscriptions WHERE lower(email) = $1',
     [email]
   );
   const sub = existing.rows[0];
-  if (sub && sub.verified && !sub.unsubscribed_at) return; // already active: nothing to do
 
-  if (!(await claimGlobalMailSlot())) {
-    console.warn('Verification mail cap reached; skipping a subscription request');
+  if (sub && sub.verified && !sub.unsubscribed_at) {
+    const template = alreadySubscribedEmail(sub.verification_token);
+    await sendEmail({ to: email, subject: template.subject, html: template.html });
     return;
   }
 
   const token = crypto.randomBytes(32).toString('hex');
   const client = await pool.connect();
-  let claimed = false;
+  let subscriptionId: string | undefined;
   try {
     await client.query('BEGIN');
-    let subscriptionId: string | undefined;
     if (sub) {
-      // Claim this address's mail slot; another request inside the interval wins nothing.
       const updated = await client.query(
         `UPDATE subscriptions
             SET verification_token = $2, verification_sent_at = NOW(),
                 verified = false, unsubscribed_at = NULL
           WHERE id = $1
-            AND (verification_sent_at IS NULL OR verification_sent_at < NOW() - INTERVAL '${RECIPIENT_INTERVAL}')
-            AND NOT (verified AND unsubscribed_at IS NULL)
           RETURNING id`,
         [sub.id, token]
       );
@@ -169,10 +195,8 @@ async function processSubscription(email: string, requestedServiceIds: string[])
       );
       subscriptionId = inserted.rows[0]?.id;
     }
-
     if (subscriptionId) {
       await setSubscriptionServices(client, subscriptionId, services.map((s) => s.id));
-      claimed = true;
     }
     await client.query('COMMIT');
   } catch (err) {
@@ -182,7 +206,7 @@ async function processSubscription(email: string, requestedServiceIds: string[])
     client.release();
   }
 
-  if (claimed) {
+  if (subscriptionId) {
     const template = verificationEmail(token, services.map((s) => s.name));
     await sendEmail({ to: email, subject: template.subject, html: template.html });
   }

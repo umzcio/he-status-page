@@ -62,10 +62,13 @@ function fakeQuery(sql: string, params: unknown[] = []) {
   if (/FROM subscriptions WHERE lower\(email\) = \$1/.test(sql)) {
     return rows(subs.filter((s) => s.email === params[0]));
   }
+  if (/UPDATE rate_limits SET hits = GREATEST/.test(sql)) {
+    const key = String(params[0]);
+    rateHits.set(key, Math.max((rateHits.get(key) ?? 0) - 1, 0));
+    return rows([]);
+  }
   if (/UPDATE subscriptions\s+SET verification_token = \$2/.test(sql)) {
     const sub = subs.find((s) => s.id === params[0])!;
-    const free = !sub.verification_sent_at || Date.now() - sub.verification_sent_at.getTime() > 3600_000;
-    if (!free || (sub.verified && !sub.unsubscribed_at)) return rows([]);
     Object.assign(sub, { verification_token: params[1], verification_sent_at: new Date(), verified: false, unsubscribed_at: null });
     return rows([{ id: sub.id }]);
   }
@@ -184,6 +187,58 @@ describe('public subscriptions', () => {
     expect(sendEmail.mock.calls[0][0].to).toBe('victim@example.edu');
   });
 
+  it('treats sub-addressed variants as one mailbox', async () => {
+    for (let i = 0; i < 4; i++) await subscribe({ email: `victim+${i}@example.edu` });
+    await settle();
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it('throttled requests do not spend the site-wide cap', async () => {
+    for (let i = 0; i < 4; i++) await subscribe({ email: 'victim@example.edu' });
+    await settle();
+    expect(rateHits.get('verify_mail:all')).toBe(1);
+  });
+
+  it('an active subscriber uses the limits exactly as anyone else would', async () => {
+    // Active subscriber.
+    subs.push({ id: 'sub-x', email: 'member@example.edu', verification_token: 't-x', verified: true, unsubscribed_at: null, verification_sent_at: null });
+    await subscribe({ email: 'member@example.edu' });
+    await settle();
+    const afterMember = rateHits.get('verify_mail:all');
+    // A non-subscriber.
+    await subscribe({ email: 'stranger@example.edu' });
+    await settle();
+    expect(afterMember).toBe(1);
+    expect(rateHits.get('verify_mail:all')).toBe(2);
+    // The subscriber was told, not silently skipped; nothing about them changed.
+    expect(sendEmail.mock.calls[0][0]).toMatchObject({ to: 'member@example.edu', subject: expect.stringMatching(/already subscribed/i) });
+    expect(subs.find((x) => x.id === 'sub-x')).toMatchObject({ verification_token: 't-x', verified: true });
+  });
+
+  it('gives back the mailbox slot when the site-wide cap refuses', async () => {
+    process.env.VERIFICATION_MAIL_PER_HOUR = '1';
+    vi.resetModules();
+    const { default: routes } = await import('../routes/subscriptions');
+    const app = express();
+    app.use(express.json());
+    app.use('/api/subscriptions', routes);
+    const capped = await listen(app);
+    const post = (email: string) =>
+      fetch(`${capped.url}/api/subscriptions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) });
+    try {
+      await post('first@example.edu');
+      await settle();
+      await post('second@example.edu');
+      await settle();
+      expect(sendEmail).toHaveBeenCalledTimes(1);
+      expect(rateHits.get('verify_mailbox:second@example.edu')).toBe(0); // refunded
+      expect(rateHits.get('verify_mail:all')).toBe(1);
+    } finally {
+      await capped.close();
+      delete process.env.VERIFICATION_MAIL_PER_HOUR;
+    }
+  });
+
   it('enrols visible services only and lists them in the confirmation mail', async () => {
     await subscribe({ email: 'someone@example.edu', service_ids: [A, HIDDEN] });
     await settle();
@@ -213,7 +268,7 @@ describe('public subscriptions', () => {
 
     // After the interval, a new request issues a new token with its own
     // selection; the old link stops working.
-    subs[0].verification_sent_at = new Date(Date.now() - 2 * 3600_000);
+    rateHits.delete('verify_mailbox:owner@example.edu');
     await subscribe({ email: 'owner@example.edu', service_ids: [B] });
     await settle();
     expect(subs[0].verification_token).not.toBe(firstToken);

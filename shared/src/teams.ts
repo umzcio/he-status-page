@@ -135,10 +135,21 @@ export function buildStatusChangeCard(params: NotifyParams): object {
   };
 }
 
+// Failures that happen before any connection to a permitted address: the host
+// didn't resolve, resolved to nothing, or resolved somewhere the address
+// policy refuses. They get one message and no timing, so a delivery result
+// can't be used to learn what a hostname resolves to.
+const PRE_CONNECT_FAILURE = 'Delivery failed: the webhook host could not be reached or is not allowed';
+const RESOLVER_ERROR_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'EAI_NODATA', 'EAI_NONAME', 'ENODATA', 'ESERVFAIL', 'ENONAME']);
+
+function isPreConnectFailure(err: any): boolean {
+  return isSsrfBlocked(err) || (typeof err?.code === 'string' && RESOLVER_ERROR_CODES.has(err.code));
+}
+
 export async function sendTeamsWebhook(
   webhookUrl: string,
   payload: object
-): Promise<{ success: boolean; error?: string; responseTimeMs: number }> {
+): Promise<{ success: boolean; error?: string; responseTimeMs: number | null }> {
   const start = Date.now();
   try {
     if (!webhookUrl.startsWith('https://')) {
@@ -150,11 +161,13 @@ export async function sendTeamsWebhook(
     // Only fixed text and the status code: the target's response body and the
     // addresses the host resolved to are never echoed back to the admin API or
     // stored in teams_webhook_logs.
+    if (!err.response && isPreConnectFailure(err)) {
+      console.warn('Teams webhook not delivered:', err.message);
+      return { success: false, error: PRE_CONNECT_FAILURE, responseTimeMs: null };
+    }
     const message = err.response
       ? `HTTP ${err.response.status}`
-      : isSsrfBlocked(err)
-        ? 'Blocked by address policy'
-        : `Request failed${typeof err.code === 'string' && /^[A-Z_]+$/.test(err.code) ? ` (${err.code})` : ''}`;
+      : `Request failed${typeof err.code === 'string' && /^[A-Z_]+$/.test(err.code) ? ` (${err.code})` : ''}`;
     return { success: false, error: message, responseTimeMs: Date.now() - start };
   }
 }
@@ -166,7 +179,7 @@ async function logWebhookDelivery(db: QueryExecutor, data: {
   statusTo: string;
   success: boolean;
   errorMessage?: string;
-  responseTimeMs: number;
+  responseTimeMs: number | null;
 }): Promise<void> {
   try {
     await db.query(

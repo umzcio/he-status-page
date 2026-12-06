@@ -59,6 +59,26 @@ export function verificationEmail(token: string, serviceNames: string[] = []): {
   };
 }
 
+// Sent instead of a verification mail when the address is already an active
+// subscriber, so every subscribe request leads to the same kind of mail and
+// the same limit usage whatever the address's state.
+export function alreadySubscribedEmail(unsubscribeToken: string): { subject: string; html: string } {
+  const unsubUrl = `${PUBLIC_URL()}/api/subscriptions/unsubscribe/${unsubscribeToken}`;
+  return {
+    subject: `You're already subscribed to ${SITE_NAME()}`,
+    html: layout(`
+      <h2 style="margin:0 0 16px;font-size:20px;color:#111827;">You're already subscribed</h2>
+      <p style="color:#374151;line-height:1.6;">
+        Someone (perhaps you) asked to subscribe this address to status notifications from the
+        ${ORG_NAME()} ${SITE_NAME()} Page. It is already subscribed, so nothing has changed.
+      </p>
+      <p style="color:#9ca3af;font-size:13px;">
+        Don't want these notifications? <a href="${unsubUrl}" style="color:#9ca3af;">Unsubscribe</a>.
+      </p>
+    `),
+  };
+}
+
 export function statusChangeEmail(
   serviceName: string,
   oldStatus: string,
