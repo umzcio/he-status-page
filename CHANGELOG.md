@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-Fixes for 43 findings from four Claude Security scans.
+Fixes for 53 findings from five Claude Security scans.
 
 - **Admin login and sessions.** The backend now binds to `127.0.0.1` by
   default (`HOST`) and trusts `X-Forwarded-For` only from listed proxy
@@ -79,10 +79,28 @@ Fixes for 43 findings from four Claude Security scans.
 - **Poller.** The Apple feed's JSONP wrapper is parsed in linear time; a
   crafted feed could previously block the poller for hours.
 - **Admin page.** Sign-in errors show fixed messages, never text from the URL.
+- **Placeholder passwords and signing key.** Passwords with control
+  characters are refused everywhere (bcrypt treats `"changeme\0"` repeated
+  as `changeme`), and any stored hash matching a placeholder is cleared once
+  at startup. The backend refuses to start with a `JWT_SECRET` that is
+  published in this repo, under 32 characters or repetitive.
+- **Sign-in flow.** A one-time sign-in code can only be redeemed by the
+  browser that started the SSO sign-in, so a link can't sign someone in to
+  another account. Paths with an empty segment (`//`) are refused before
+  routing. Only first-party requests and top-level navigations reach any rate
+  limiter, including the public API and emailed subscription links.
+- **Least privilege.** Viewers and admins no longer receive services'
+  monitoring configuration, or other users' ids in incident and maintenance
+  responses.
+- **Subscription mail.** Every subscribe request uses the same per-mailbox
+  and site-wide limits whatever the address's state; already-subscribed
+  addresses get a short "already subscribed" note.
+- **Webhooks.** A refused or unresolvable webhook host gives one identical
+  result, with no timing.
 
 ### Upgrade notes
 
-- Run migrations (adds `016` through `018`). Existing admin sessions are
+- Run migrations (adds `016` through `020`). Existing admin sessions are
   invalidated once and users must sign in again. Migration `017` keeps one
   subscription per address and stops mailing stored addresses that aren't
   plain `.edu` addresses; `018` scrubs old error text from public tables.
@@ -97,6 +115,16 @@ Fixes for 43 findings from four Claude Security scans.
 - Remove `NODE_ENV=development` from a production `.env`: under systemd it
   overrides the units' `NODE_ENV=production`.
 - `ADMIN_EMAIL` must be set before `npm run db:seed`.
+- **`JWT_SECRET` must be strong.** The backend refuses to start if it is the
+  old example value, under 32 characters or repetitive. Generate one with
+  `openssl rand -hex 32`; changing it signs everyone out. If you ever ran
+  with the example value, anyone could have forged admin sessions: set a new
+  key and review `admin_logs`, users and API keys.
+- Accounts whose password was a published placeholder become SSO-only on
+  first start (logged in `admin_logs`); set a new password if they need one.
+- SSO sign-in now uses a short-lived `SameSite=None; Secure` cookie, so it
+  needs HTTPS. On plain-http local dev (`COOKIE_SECURE=false`) the SAML
+  callback, a cross-site POST, cannot complete.
 - SMTP now requires STARTTLS on ports other than 465. For a relay without TLS,
   set `SMTP_REQUIRE_TLS=false`.
 - `TRUST_PROXY_HOPS` is no longer read. If your reverse proxy isn't on the same

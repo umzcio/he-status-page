@@ -226,13 +226,16 @@ be `https://` URLs on public addresses, and redirects are not followed.
 | `EMAIL_FROM`      | From address for notifications       | `status@example.edu`|
 | `EMAIL_FROM_NAME` | From display name                    | `IT Status`         |
 | `SMTP_REQUIRE_TLS` | Require STARTTLS on ports other than 465, so the SMTP password and mail are never sent in cleartext. Set `false` only for a relay with no TLS | `true` |
-| `VERIFICATION_MAIL_PER_HOUR` | Site-wide cap on subscription verification mails per hour. Each address also gets at most one per hour | `200` |
+| `VERIFICATION_MAIL_PER_HOUR` | Site-wide cap on subscription mails per hour. Each mailbox also gets at most one per hour | `200` |
 
 Subscriptions accept plain `.edu` addresses only. Every new or repeated sign-up
 mails a fresh confirmation link that lists the services it covers; confirming
-activates exactly that list. Sign-ups never confirmed are deleted after 7 days.
-Without Turnstile (`TURNSTILE_SECRET_KEY`), the per-recipient and site-wide mail
-caps are the only bound on abuse of the form, and the backend logs a warning.
+activates exactly that list. An address that is already subscribed gets an
+"already subscribed" note instead. Each mailbox gets at most one of these mails
+per hour (`user+tag@` counts as `user@`), and the site at most
+`VERIFICATION_MAIL_PER_HOUR`. Sign-ups never confirmed are deleted after 7 days.
+Without Turnstile (`TURNSTILE_SECRET_KEY`), these mail limits are the only bound on
+abuse of the form, and the backend logs a warning.
 
 ### Provider credentials
 
