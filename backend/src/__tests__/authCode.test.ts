@@ -37,7 +37,7 @@ describe('backend/src/lib/authCode', () => {
     query.mockResolvedValue({ rows: [] });
     const { issueAuthCode } = await import('../lib/authCode');
 
-    const code = await issueAuthCode('user-123');
+    const code = await issueAuthCode('user-123', 'binding-abc');
 
     // Returned code is 32 random bytes as hex = 64 hex chars.
     expect(code).toMatch(/^[0-9a-f]{64}$/);
@@ -49,6 +49,7 @@ describe('backend/src/lib/authCode', () => {
     expect(params[0]).toBe(sha256Hex(code));
     expect(params[0]).not.toBe(code);
     expect(params[1]).toBe('user-123');
+    expect(params[2]).toBe('binding-abc'); // bound to the browser that started the sign-in
     // Expiry is set relative to NOW() server-side.
     expect(sql).toMatch(/expires_at/i);
     expect(sql).toMatch(/NOW\(\)\s*\+\s*INTERVAL/i);
@@ -65,7 +66,9 @@ describe('backend/src/lib/authCode', () => {
         expect(sql).toMatch(/consumed_at IS NULL/i);
         expect(sql).toMatch(/expires_at\s*>\s*NOW\(\)/i);
         expect(sql).toMatch(/RETURNING user_id/i);
+        expect(sql).toMatch(/browser_binding = \$2/);
         expect(params[0]).toBe(expectedHash);
+        expect(params[1]).toBe('binding-abc');
         return Promise.resolve({ rows: [{ user_id: 'user-123' }] });
       }
       if (/SELECT id, email, name, role, token_version FROM users/i.test(sql)) {
@@ -78,7 +81,7 @@ describe('backend/src/lib/authCode', () => {
     });
 
     const { consumeAuthCode } = await import('../lib/authCode');
-    const user = await consumeAuthCode(code);
+    const user = await consumeAuthCode(code, 'binding-abc');
 
     expect(user).toEqual({ id: 'user-123', email: 'a@x.edu', name: 'A', role: 'admin', token_version: 2 });
   });
@@ -91,7 +94,7 @@ describe('backend/src/lib/authCode', () => {
     });
 
     const { consumeAuthCode } = await import('../lib/authCode');
-    const user = await consumeAuthCode('b'.repeat(64));
+    const user = await consumeAuthCode('b'.repeat(64), 'binding-abc');
 
     expect(user).toBeNull();
     // Must NOT attempt to look up a user if no row was claimed.
@@ -107,7 +110,7 @@ describe('backend/src/lib/authCode', () => {
     });
 
     const { consumeAuthCode } = await import('../lib/authCode');
-    expect(await consumeAuthCode('c'.repeat(64))).toBeNull();
+    expect(await consumeAuthCode('c'.repeat(64), 'binding-abc')).toBeNull();
   });
 
   it('consumeAuthCode returns null on an unknown/wrong code', async () => {
@@ -117,12 +120,13 @@ describe('backend/src/lib/authCode', () => {
     });
 
     const { consumeAuthCode } = await import('../lib/authCode');
-    expect(await consumeAuthCode('does-not-exist')).toBeNull();
+    expect(await consumeAuthCode('does-not-exist', 'binding-abc')).toBeNull();
   });
 
   it('consumeAuthCode returns null for empty input without touching the DB', async () => {
     const { consumeAuthCode } = await import('../lib/authCode');
-    expect(await consumeAuthCode('')).toBeNull();
+    expect(await consumeAuthCode('', 'binding-abc')).toBeNull();
+    expect(await consumeAuthCode('a'.repeat(64), '')).toBeNull(); // no browser binding
     expect(query).not.toHaveBeenCalled();
   });
 
@@ -134,6 +138,6 @@ describe('backend/src/lib/authCode', () => {
     });
 
     const { consumeAuthCode } = await import('../lib/authCode');
-    expect(await consumeAuthCode('d'.repeat(64))).toBeNull();
+    expect(await consumeAuthCode('d'.repeat(64), 'binding-abc')).toBeNull();
   });
 });

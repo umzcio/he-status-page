@@ -35,7 +35,7 @@ function sessionMaxAgeSeconds(): number {
 // (local http dev only). It deliberately does not depend on NODE_ENV, so a
 // deployment that forgets NODE_ENV=production still gets HTTPS-only cookies.
 // Read at call time so tests/env changes take effect.
-function cookieSecure(): boolean {
+export function cookieSecure(): boolean {
   return process.env.COOKIE_SECURE !== 'false';
 }
 

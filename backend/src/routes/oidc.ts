@@ -3,6 +3,7 @@ import * as oidc from '../lib/oidc';
 import { issueAuthCode } from '../lib/authCode';
 import pool from '../db/connection';
 import { ssoErrorUrl } from '../lib/ssoError';
+import { startSsoFlow, ssoFlowBinding } from '../lib/ssoFlow';
 
 // OIDC SSO routes, mounted under /api/admin/oidc.
 //
@@ -30,6 +31,7 @@ router.get('/login', async (req, res) => {
   try {
     const { url, state, nonce, codeVerifier } = await oidc.getAuthUrl();
     await oidc.saveOidcFlow({ state, nonce, codeVerifier });
+    startSsoFlow(res);
     res.redirect(url);
   } catch (err) {
     console.error('OIDC login error:', err);
@@ -40,6 +42,12 @@ router.get('/login', async (req, res) => {
 // GET /api/admin/oidc/callback - IdP redirects back here with code + state.
 router.get('/callback', async (req, res) => {
   const admin = adminPath();
+
+  // Only finish a sign-in this browser started (lib/ssoFlow.ts).
+  const binding = ssoFlowBinding(req);
+  if (!binding) {
+    return res.redirect(ssoErrorUrl(admin, 'expired'));
+  }
 
   try {
     const state = req.query.state as string | undefined;
@@ -83,7 +91,7 @@ router.get('/callback', async (req, res) => {
     console.log(`OIDC auth: ${user.email} authenticated`);
 
     // Issue a one-time code; ONLY the code goes in the URL (never a JWT/user).
-    const code = await issueAuthCode(user.id);
+    const code = await issueAuthCode(user.id, binding);
     res.redirect(`${admin}?code=${encodeURIComponent(code)}`);
   } catch (err) {
     console.error('OIDC callback error:', err);

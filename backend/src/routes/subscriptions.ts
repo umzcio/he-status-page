@@ -7,6 +7,7 @@ import { sendEmail, isEmailConfigured } from '../lib/email';
 import { verificationEmail } from '../lib/emailTemplates';
 import { escapeHtml } from '@he-status/shared';
 import { verifyTurnstile } from '../lib/turnstile';
+import { subscriptionLimiter } from '../lib/limiters';
 import { canonicalEduAddress } from '../lib/emailAddress';
 import { PgRateLimitStore } from '../lib/pgRateLimitStore';
 import type { Options } from 'express-rate-limit';
@@ -63,7 +64,7 @@ async function setSubscriptionServices(client: PoolClient, subscriptionId: strin
 }
 
 // POST /api/subscriptions - Create new subscription
-router.post('/', [
+router.post('/', subscriptionLimiter, [
   body('email').isString().withMessage('Valid email required'),
   body('service_ids').optional().isArray({ max: 500 }),
   body('service_ids.*').isUUID().withMessage('Invalid service id'),
@@ -188,7 +189,7 @@ async function processSubscription(email: string, requestedServiceIds: string[])
 }
 
 // GET /api/subscriptions/verify/:token - Verify subscription
-router.get('/verify/:token', async (req, res) => {
+router.get('/verify/:token', subscriptionLimiter, async (req, res) => {
   try {
     const { token } = req.params;
 
@@ -232,7 +233,7 @@ router.get('/verify/:token', async (req, res) => {
 });
 
 // GET /api/subscriptions/unsubscribe/:token - One-click unsubscribe
-router.get('/unsubscribe/:token', async (req, res) => {
+router.get('/unsubscribe/:token', subscriptionLimiter, async (req, res) => {
   try {
     const { token } = req.params;
 

@@ -41,6 +41,7 @@ interface Sub {
 let subs: Sub[];
 let links: Array<[string, string]>;
 let mailHits: number;
+let rateHits: Map<string, number>;
 let nextId: number;
 
 function fakeQuery(sql: string, params: unknown[] = []) {
@@ -51,7 +52,13 @@ function fakeQuery(sql: string, params: unknown[] = []) {
     return rows(SERVICES.filter((s) => s.visible && ids.includes(s.id)));
   }
   if (/FROM services WHERE visible IS NOT false/.test(sql)) return rows(SERVICES.filter((s) => s.visible));
-  if (/INSERT INTO rate_limits/.test(sql)) return rows([{ hits: ++mailHits, reset_at: new Date() }]);
+  if (/INSERT INTO rate_limits/.test(sql)) {
+    // Separate counters per limit, like the real table's keys.
+    const key = String(params[0]);
+    rateHits.set(key, (rateHits.get(key) ?? 0) + 1);
+    if (key.startsWith('verify_mail:')) mailHits++;
+    return rows([{ hits: rateHits.get(key), reset_at: new Date(Date.now() + 3600_000) }]);
+  }
   if (/FROM subscriptions WHERE lower\(email\) = \$1/.test(sql)) {
     return rows(subs.filter((s) => s.email === params[0]));
   }
@@ -113,6 +120,7 @@ describe('public subscriptions', () => {
     subs = [];
     links = [];
     mailHits = 0;
+    rateHits = new Map();
     nextId = 1;
 
     const { default: routes } = await import('../routes/subscriptions');
@@ -230,7 +238,10 @@ describe('public subscriptions', () => {
   });
 
   it('answers before doing any state-dependent database work', async () => {
-    query.mockImplementation(() => new Promise(() => {}));
+    // Stall every subscription query (the rate limiter's store still answers).
+    query.mockImplementation((sql: string, params: unknown[]) =>
+      /rate_limits/.test(sql) ? fakeQuery(sql, params) : new Promise(() => {})
+    );
     const res = await subscribe({ email: 'someone@example.edu' });
     expect(res.status).toBe(200);
   });

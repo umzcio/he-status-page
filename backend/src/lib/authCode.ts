@@ -33,14 +33,16 @@ function hashCode(code: string): string {
  * hash with a 60s expiry, and returns the plaintext code. Opportunistically
  * prunes expired rows (best-effort; failures are swallowed).
  */
-export async function issueAuthCode(userId: string): Promise<string> {
+export async function issueAuthCode(userId: string, browserBinding: string): Promise<string> {
   const code = randomBytes(32).toString('hex');
   const codeHash = hashCode(code);
 
+  // browserBinding ties the code to the browser that started the sign-in
+  // (lib/ssoFlow.ts); only that browser can redeem it.
   await pool.query(
-    `INSERT INTO auth_codes (code_hash, user_id, expires_at)
-     VALUES ($1, $2, NOW() + INTERVAL '${CODE_TTL_SECONDS} seconds')`,
-    [codeHash, userId]
+    `INSERT INTO auth_codes (code_hash, user_id, expires_at, browser_binding)
+     VALUES ($1, $2, NOW() + INTERVAL '${CODE_TTL_SECONDS} seconds', $3)`,
+    [codeHash, userId, browserBinding]
   );
 
   // Best-effort opportunistic cleanup of expired/old codes. Never block or fail
@@ -59,8 +61,8 @@ export async function issueAuthCode(userId: string): Promise<string> {
  * consumed) or an expired code matches zero rows and returns null. On success
  * the associated user is looked up and returned.
  */
-export async function consumeAuthCode(code: string): Promise<AuthCodeUser | null> {
-  if (!code) return null;
+export async function consumeAuthCode(code: string, browserBinding: string): Promise<AuthCodeUser | null> {
+  if (!code || !browserBinding) return null;
 
   const codeHash = hashCode(code);
 
@@ -69,10 +71,11 @@ export async function consumeAuthCode(code: string): Promise<AuthCodeUser | null
     `UPDATE auth_codes
         SET consumed_at = NOW()
       WHERE code_hash = $1
+        AND browser_binding = $2
         AND consumed_at IS NULL
         AND expires_at > NOW()
       RETURNING user_id`,
-    [codeHash]
+    [codeHash, browserBinding]
   );
 
   if (claim.rows.length === 0) {

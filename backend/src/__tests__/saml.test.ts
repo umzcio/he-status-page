@@ -158,6 +158,9 @@ function fakeRes() {
   return { res: { redirect } as unknown as import('express').Response, redirect };
 }
 
+// The browser that started the sign-in carries its flow cookie (lib/ssoFlow.ts).
+const FLOW_COOKIES = { hsp_sso_flow: 'f'.repeat(64) };
+
 describe('backend/src/routes/saml POST /callback authorization', () => {
   const ORIGINAL_ENV = process.env;
 
@@ -180,7 +183,7 @@ describe('backend/src/routes/saml POST /callback authorization', () => {
     const handler = await getCallbackHandler();
     const { res, redirect } = fakeRes();
 
-    await handler({ body: { SAMLResponse: 'base64...' } }, res);
+    await handler({ body: { SAMLResponse: 'base64...' }, cookies: FLOW_COOKIES }, res);
 
     expect(redirect).toHaveBeenCalledOnce();
     const target = redirect.mock.calls[0][0] as string;
@@ -203,13 +206,25 @@ describe('backend/src/routes/saml POST /callback authorization', () => {
     const handler = await getCallbackHandler();
     const { res, redirect } = fakeRes();
 
-    await handler({ body: { SAMLResponse: 'base64...' } }, res);
+    await handler({ body: { SAMLResponse: 'base64...' }, cookies: FLOW_COOKIES }, res);
 
     expect(redirect).toHaveBeenCalledOnce();
     const target = redirect.mock.calls[0][0] as string;
     expect(target).toContain('?code=');
     // No token/JWT/user ever appears in the redirect.
     expect(target).not.toMatch(/token|jwt|user=/i);
+  });
+
+  it('refuses to finish a sign-in this browser did not start', async () => {
+    validatePostResponseAsync.mockResolvedValue({ profile: { nameID: 'known@example.edu' }, loggedOut: false });
+    query.mockResolvedValue({ rows: [{ id: 'u1', email: 'known@example.edu', name: 'K', role: 'admin' }] });
+
+    const handler = await getCallbackHandler();
+    const { res, redirect } = fakeRes();
+    await handler({ body: { SAMLResponse: 'base64...' }, cookies: {} }, res);
+
+    expect(redirect.mock.calls[0][0]).toContain('?error=expired');
+    expect(query.mock.calls.some((c) => /INSERT INTO auth_codes/i.test(c[0]))).toBe(false);
   });
 
   it('treats a thrown validation failure as an auth failure (?error redirect)', async () => {
