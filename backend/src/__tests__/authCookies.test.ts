@@ -11,7 +11,7 @@ describe('backend/src/lib/authCookies', () => {
 
   beforeEach(() => {
     vi.resetModules();
-    process.env = { ...ORIGINAL_ENV, JWT_SECRET: 'a-valid-secret-that-is-long-enough' };
+    process.env = { ...ORIGINAL_ENV, JWT_SECRET: process.env.TEST_JWT_SECRET! };
   });
 
   afterEach(() => {
@@ -42,7 +42,7 @@ describe('backend/src/lib/authCookies', () => {
   it('Secure is on by default whatever NODE_ENV says', async () => {
     for (const nodeEnv of ['production', 'development', undefined]) {
       vi.resetModules();
-      process.env = { ...ORIGINAL_ENV, JWT_SECRET: 'a-valid-secret-that-is-long-enough' };
+      process.env = { ...ORIGINAL_ENV, JWT_SECRET: process.env.TEST_JWT_SECRET! };
       if (nodeEnv) process.env.NODE_ENV = nodeEnv;
       else delete process.env.NODE_ENV;
       delete process.env.COOKIE_SECURE;
@@ -65,7 +65,7 @@ describe('backend/src/lib/authCookies', () => {
     expect(withDomain.sessionCookieOptions().domain).toBe('status.example.edu');
 
     vi.resetModules();
-    process.env = { ...ORIGINAL_ENV, JWT_SECRET: 'a-valid-secret-that-is-long-enough' };
+    process.env = { ...ORIGINAL_ENV, JWT_SECRET: process.env.TEST_JWT_SECRET! };
     delete process.env.COOKIE_DOMAIN;
     const noDomain = await import('../lib/authCookies');
     expect(noDomain.sessionCookieOptions().domain).toBeUndefined();
@@ -109,7 +109,7 @@ describe('backend/src/routes/middleware/csrf requireCsrf', () => {
 
   beforeEach(() => {
     vi.resetModules();
-    process.env = { ...ORIGINAL_ENV, JWT_SECRET: 'a-valid-secret-that-is-long-enough' };
+    process.env = { ...ORIGINAL_ENV, JWT_SECRET: process.env.TEST_JWT_SECRET! };
   });
 
   afterEach(() => {

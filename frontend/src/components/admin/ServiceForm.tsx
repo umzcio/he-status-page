@@ -30,7 +30,7 @@ function typeFromApiType(apiType: string | null): ServiceType {
 
 export default function ServiceForm({ service, categories, allServices = [], onSave, onClose }: ServiceFormProps) {
   const { isAuthenticated } = useAuth();
-  const [serviceType, setServiceType] = useState<ServiceType>(service ? typeFromApiType(service.status_api_type) : 'statuspage');
+  const [serviceType, setServiceType] = useState<ServiceType>(service ? typeFromApiType(service.status_api_type ?? null) : 'statuspage');
   const [name, setName] = useState(service?.name || '');
   const [description, setDescription] = useState(service?.description || '');
   const [categoryId, setCategoryId] = useState(service?.category_id || '');

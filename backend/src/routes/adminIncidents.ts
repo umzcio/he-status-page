@@ -84,7 +84,9 @@ router.get('/:id', authMiddleware, requireCsrf, [
     const { id } = req.params;
     const result = await pool.query(`
       SELECT
-        i.*,
+        i.id, i.service_id, i.title, i.description, i.severity, i.impact, i.status,
+        i.source, i.auto_created, i.visible, i.started_at, i.resolved_at,
+        i.created_at, i.updated_at,
         s.name as service_name,
         u.name as created_by_name,
         EXTRACT(EPOCH FROM (COALESCE(i.resolved_at, NOW()) - i.started_at))/60 AS duration_minutes,
@@ -94,7 +96,6 @@ router.get('/:id', authMiddleware, requireCsrf, [
             'status', iu.status,
             'message', iu.message,
             'created_at', iu.created_at,
-            'created_by_user_id', iu.created_by_user_id,
             'created_by_name', uu.name
           ) ORDER BY iu.created_at ASC)
           FROM incident_updates iu

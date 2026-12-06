@@ -39,12 +39,22 @@ async function endpointProblem(type: unknown, endpoint: unknown): Promise<string
   }
 }
 
-// GET /api/admin/services - List all services with full config
+// Columns every admin role may see, and the poller's monitoring config, which
+// only super_admins (who manage it) may. Explicit lists, so a column added to
+// services later isn't exposed by default.
+const SERVICE_DISPLAY_COLUMNS = `s.id, s.name, s.description, s.category, s.category_id, s.provider,
+  s.external_link, s.display_order, s.visible, s.created_at, s.updated_at`;
+const SERVICE_MONITORING_COLUMNS = `s.status_api_endpoint, s.status_api_type, s.check_enabled, s.check_interval_minutes`;
+
+// GET /api/admin/services - List all services (monitoring config for super_admin only)
 router.get('/', authMiddleware, requireCsrf, async (req: AuthRequest, res: Response) => {
   try {
+    const columns = req.user!.role === 'super_admin'
+      ? `${SERVICE_DISPLAY_COLUMNS}, ${SERVICE_MONITORING_COLUMNS}`
+      : SERVICE_DISPLAY_COLUMNS;
     const result = await pool.query(`
       SELECT
-        s.*,
+        ${columns},
         c.slug AS category_slug,
         c.display_name AS category_display_name,
         ss.status,

@@ -52,7 +52,7 @@ describe('POST /api/admin/login', () => {
   async function start(env: Record<string, string> = {}) {
     process.env = {
       ...ORIGINAL_ENV,
-      JWT_SECRET: 'a-valid-secret-that-is-long-enough',
+      JWT_SECRET: process.env.TEST_JWT_SECRET!,
       PASSWORD_LOGIN_ENABLED: 'true',
       ...env,
     };
@@ -126,6 +126,20 @@ describe('POST /api/admin/login', () => {
     };
     await start();
     expect((await login('legacy@example.edu', 'changeme', '198.51.100.1')).status).toBe(401);
+  });
+
+  it('refuses inputs bcrypt treats as equal to a placeholder', async () => {
+    users['legacy2@example.edu'] = {
+      id: 'u4', email: 'legacy2@example.edu', role: 'super_admin',
+      hashed_password: bcrypt.hashSync('changeme', 4), token_version: 0,
+    };
+    await start();
+    // The repeated form verifies against the placeholder hash; both must fail.
+    for (const pw of ['changeme\u0000'.repeat(8), 'changeme\u0000'.repeat(8) + 'tail-past-72-bytes']) {
+      const res = await login('legacy2@example.edu', pw, '198.51.100.3');
+      expect(res.status).toBe(401);
+      expect(res.headers.getSetCookie().join('')).not.toMatch(/hsp_session=/);
+    }
   });
 
   it('sets the session cookies on success', async () => {

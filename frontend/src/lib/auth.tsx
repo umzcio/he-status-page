@@ -26,6 +26,21 @@ const AuthContext = createContext<AuthContextType | null>(null);
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
 
+// Set when this tab starts an SSO sign-in. A ?code= arriving without it wasn't
+// asked for here (e.g. a link from someone else), so it is not redeemed. The
+// backend independently refuses codes from another browser's sign-in.
+const SSO_PENDING_KEY = 'hsp_sso_pending';
+
+function takeSsoPending(): boolean {
+  try {
+    const pending = window.sessionStorage.getItem(SSO_PENDING_KEY) === '1';
+    window.sessionStorage.removeItem(SSO_PENDING_KEY);
+    return pending;
+  } catch {
+    return false;
+  }
+}
+
 // Ask the backend who we are. The HttpOnly session cookie is sent automatically
 // (credentials: 'include'); a 200 means an active session, 401 means none.
 // The cookie — not any client-held token — is the source of truth.
@@ -47,8 +62,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   //   - ?error  -> a short code from an SSO callback: show the fixed message
   //                for it (never text from the URL), scrub the URL, and still
   //                check the session — a signed-in admin stays signed in.
-  //   - ?code   -> scrub the URL, POST the one-time code to /auth/exchange
-  //                (which sets the cookie), then hydrate via /auth/status.
+  //   - ?code   -> scrub the URL; if this tab started the sign-in, POST the
+  //                one-time code to /auth/exchange (which sets the cookie);
+  //                then hydrate via /auth/status either way.
   //   - else    -> hydrate directly from /auth/status (existing cookie).
   // The single async flow is guarded by `active` so a late response can't set
   // state after unmount.
@@ -57,17 +73,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const params = new URLSearchParams(window.location.search);
     const urlCode = params.get('code');
-    const notice = ssoErrorMessage(params.get('error'));
+    let notice = ssoErrorMessage(params.get('error'));
+    const signInPending = takeSsoPending();
 
-    if (notice) {
+    if (notice || urlCode) {
+      // Scrub ?code / ?error immediately so they never linger in history.
       window.history.replaceState({}, '', window.location.pathname);
     }
 
     (async () => {
       try {
-        if (urlCode) {
-          // Scrub the code from the URL immediately so it never lingers in history.
-          window.history.replaceState({}, '', window.location.pathname);
+        // Redeem the code only if this tab started a sign-in. Whatever happens,
+        // the real session state below decides what the page shows.
+        if (urlCode && signInPending) {
           const res = await fetch(`${API_URL}/api/admin/auth/exchange`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -75,10 +93,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             body: JSON.stringify({ code: urlCode }),
           });
           if (!active) return;
-          if (!res.ok) {
-            setError('Sign-in failed. Please try again.');
-            return;
-          }
+          if (!res.ok) notice = 'Sign-in failed. Please try again.';
         }
 
         const currentUser = await fetchStatus();
@@ -99,6 +114,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = useCallback((provider: AuthProvider = 'cas') => {
     // Redirect to the chosen SSO provider's login via the backend.
+    try {
+      window.sessionStorage.setItem(SSO_PENDING_KEY, '1');
+    } catch {
+      // Storage unavailable: the returning code won't be redeemed; sign-in fails safely.
+    }
     window.location.href = `${API_URL}/api/admin/${provider}/login`;
   }, []);
 

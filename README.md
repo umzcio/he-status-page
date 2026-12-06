@@ -94,7 +94,8 @@ Prerequisites: **Node.js >= 20** and a **PostgreSQL 16** database (Docker or loc
 # 1. Clone and configure
 git clone <your-fork-or-repo-url> he-status-page
 cd he-status-page
-cp .env.example .env          # then edit .env (at minimum set POSTGRES_PASSWORD / DATABASE_URL)
+cp .env.example .env          # then edit .env: set POSTGRES_PASSWORD / DATABASE_URL,
+                              # ADMIN_EMAIL, and JWT_SECRET (generate it: openssl rand -hex 32)
 
 # 2. Install all workspaces
 npm install
@@ -166,7 +167,7 @@ All configuration lives in a single `.env` file at the repo root (copy from `.en
 
 | Variable         | Description                                       | Default                              |
 | ---------------- | ------------------------------------------------- | ------------------------------------ |
-| `JWT_SECRET`     | Secret used to sign admin JWTs (**required, must be ≥16 characters** — the backend fails fast at startup if missing or too short; change the default) | `your-secret-key-change-in-production` |
+| `JWT_SECRET`     | Secret used to sign admin sessions (**required**). Generate it with `openssl rand -hex 32`. The backend refuses to start if it is missing, under 32 characters, repetitive, or a value published in this repo's examples or tests | _(empty)_ |
 | `JWT_EXPIRES_IN` | JWT lifetime (also the session cookie's Max-Age)  | `7d`                                 |
 | `PASSWORD_LOGIN_ENABLED` | Enable `POST /api/admin/login` (email + password). The admin UI uses SSO only and scripts should use API keys, so leave this off unless you need a break-glass login. When on, each account gets 10 password checks per 15 minutes from all addresses combined; past that, a request needs a solved Turnstile CAPTCHA (`turnstileToken`), so set `TURNSTILE_SECRET_KEY` too | `false` |
 | `COOKIE_SECURE`  | Session/CSRF cookies are HTTPS-only unless this is `false`. Set `false` only for local http dev (browsers already accept Secure cookies on `http://localhost`). | _(empty)_ |
@@ -225,13 +226,16 @@ be `https://` URLs on public addresses, and redirects are not followed.
 | `EMAIL_FROM`      | From address for notifications       | `status@example.edu`|
 | `EMAIL_FROM_NAME` | From display name                    | `IT Status`         |
 | `SMTP_REQUIRE_TLS` | Require STARTTLS on ports other than 465, so the SMTP password and mail are never sent in cleartext. Set `false` only for a relay with no TLS | `true` |
-| `VERIFICATION_MAIL_PER_HOUR` | Site-wide cap on subscription verification mails per hour. Each address also gets at most one per hour | `200` |
+| `VERIFICATION_MAIL_PER_HOUR` | Site-wide cap on subscription mails per hour. Each mailbox also gets at most one per hour | `200` |
 
 Subscriptions accept plain `.edu` addresses only. Every new or repeated sign-up
 mails a fresh confirmation link that lists the services it covers; confirming
-activates exactly that list. Sign-ups never confirmed are deleted after 7 days.
-Without Turnstile (`TURNSTILE_SECRET_KEY`), the per-recipient and site-wide mail
-caps are the only bound on abuse of the form, and the backend logs a warning.
+activates exactly that list. An address that is already subscribed gets an
+"already subscribed" note instead. Each mailbox gets at most one of these mails
+per hour (`user+tag@` counts as `user@`), and the site at most
+`VERIFICATION_MAIL_PER_HOUR`. Sign-ups never confirmed are deleted after 7 days.
+Without Turnstile (`TURNSTILE_SECRET_KEY`), these mail limits are the only bound on
+abuse of the form, and the backend logs a warning.
 
 ### Provider credentials
 
@@ -341,7 +345,7 @@ the protection. SP metadata is served at `${PUBLIC_URL}/api/admin/saml/metadata`
 
 ```bash
 cp .env.example .env
-# Edit .env — at minimum set POSTGRES_PASSWORD, JWT_SECRET, ADMIN_EMAIL,
+# Edit .env — at minimum set POSTGRES_PASSWORD, JWT_SECRET (openssl rand -hex 32), ADMIN_EMAIL,
 # and TRUST_PROXY (your reverse proxy's address; see below).
 docker compose up -d --build
 # Migrations run automatically (hestatus-migrate) before backend/poller start.
@@ -387,7 +391,7 @@ npm run build --workspace=frontend     # produces frontend/.next/standalone (out
 npm run db:migrate && npm run db:seed
 ```
 
-Deploy the tree to `/opt/hestatus/hestatus` (the path the units assume) as a `hestatus` user, place your `.env` there, then install the three units from `deploy/systemd/`:
+Deploy the tree to `/opt/hestatus/hestatus` (the path the units assume) as a `hestatus` user, place your `.env` there (with `JWT_SECRET` from `openssl rand -hex 32`; the backend won't start without a strong one), then install the three units from `deploy/systemd/`:
 
 | Unit                        | Runs                                             |
 | --------------------------- | ------------------------------------------------ |
@@ -409,7 +413,7 @@ Reverse-proxy expectations:
 
 ### Security checklist
 
-- [ ] Set a strong, unique `JWT_SECRET` (never ship the default).
+- [ ] Set `JWT_SECRET` to a random value (`openssl rand -hex 32`); the backend refuses published or weak values.
 - [ ] Set a strong `POSTGRES_PASSWORD`.
 - [ ] Set `ADMIN_EMAIL` before seeding. If you enable password login, give admins strong passwords (placeholders like `changeme` are always refused).
 - [ ] Run the app behind TLS (terminate HTTPS at your reverse proxy).

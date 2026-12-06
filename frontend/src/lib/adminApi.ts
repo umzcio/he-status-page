@@ -107,10 +107,11 @@ export interface AdminService {
   category_slug: string | null;
   category_display_name: string | null;
   provider: string | null;
-  status_api_endpoint: string | null;
-  status_api_type: string | null;
-  check_enabled: boolean;
-  check_interval_minutes: number;
+  // Monitoring config: present only for super_admins.
+  status_api_endpoint?: string | null;
+  status_api_type?: string | null;
+  check_enabled?: boolean;
+  check_interval_minutes?: number;
   external_link: string | null;
   display_order: number;
   visible: boolean;
@@ -442,7 +443,6 @@ interface AdminIncidentUpdate {
   status: 'investigating' | 'identified' | 'monitoring' | 'resolved';
   message: string;
   created_at: string;
-  created_by_user_id: string | null;
   created_by_name: string | null;
 }
 

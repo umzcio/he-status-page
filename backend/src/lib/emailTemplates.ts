@@ -1,1 +1,1 @@
-export { verificationEmail, statusChangeEmail, testEmail } from '@he-status/shared';
+export { verificationEmail, alreadySubscribedEmail, statusChangeEmail, testEmail } from '@he-status/shared';

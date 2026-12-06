@@ -28,8 +28,9 @@ to credit reporters in the release notes unless you prefer to remain anonymous.
 This is self-hosted software; a safe deployment depends on your configuration.
 At minimum:
 
-- Set a strong, unique `JWT_SECRET` (the backend refuses to start if it is
-  missing or shorter than 16 characters).
+- Set `JWT_SECRET` to a random value, e.g. `openssl rand -hex 32` (the backend
+  refuses to start if it is missing, under 32 characters, repetitive, or a value
+  published in this repository's examples or tests).
 - Set strong `POSTGRES_PASSWORD` and `ADMIN_PASSWORD` values.
 - Run behind TLS and set `COOKIE_SECURE=true` in production (the admin session
   is an `HttpOnly`, CSRF-protected cookie).

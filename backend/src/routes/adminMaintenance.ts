@@ -8,6 +8,14 @@ import { logAdminAction, inTransaction } from '../lib/adminLog';
 
 const router = Router();
 
+// Columns returned for a maintenance window. The creator is given by display
+// name only: responses to roles that don't manage users never carry another
+// user's id (it is also the subject of that user's session token).
+const MAINTENANCE_COLUMNS = `id, service_id, series_id, title, description,
+  scheduled_start, scheduled_end, recurrence_type, recurrence_day_of_week,
+  recurrence_day_of_month, announce, status, created_at, activated_at, completed_at`;
+const MAINTENANCE_COLUMNS_PM = MAINTENANCE_COLUMNS.split(',').map((c) => `pm.${c.trim()}`).join(', ');
+
 // Only these roles may perform mutating admin actions; viewer stays read-only.
 const MUTATE_ROLES = ['admin', 'super_admin'];
 
@@ -38,9 +46,7 @@ router.get('/', authMiddleware, requireCsrf, [
 
     const result = await pool.query(`
       SELECT
-        pm.id, pm.service_id, pm.series_id, pm.title, pm.description,
-        pm.scheduled_start, pm.scheduled_end, pm.recurrence_type,
-        pm.announce, pm.status, pm.created_at, pm.activated_at, pm.completed_at,
+        ${MAINTENANCE_COLUMNS_PM},
         s.name AS service_name,
         u.name AS created_by_name
       FROM planned_maintenances pm
@@ -67,7 +73,7 @@ router.get('/:id', authMiddleware, requireCsrf, [
 
     const result = await pool.query(`
       SELECT
-        pm.*, s.name AS service_name, u.name AS created_by_name
+        ${MAINTENANCE_COLUMNS_PM}, s.name AS service_name, u.name AS created_by_name
       FROM planned_maintenances pm
       JOIN services s ON pm.service_id = s.id
       LEFT JOIN users u ON pm.created_by = u.id
@@ -118,7 +124,7 @@ router.post('/', authMiddleware, requireCsrf, requireRole(...MUTATE_ROLES), [
            scheduled_start, scheduled_end, recurrence_type,
            recurrence_day_of_week, recurrence_day_of_month, announce, created_by)
         VALUES ($1, $2, $1, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-        RETURNING *
+        RETURNING ${MAINTENANCE_COLUMNS}
       `, [id, service_id, title, description || null, start, end, recurrence_type,
           recurrence_day_of_week ?? null, recurrence_day_of_month ?? null, announce, req.user!.id]);
       await logAdminAction(req.user!.id, 'maintenance_created', {
@@ -175,7 +181,7 @@ router.patch('/:id', authMiddleware, requireCsrf, requireRole(...MUTATE_ROLES), 
           scheduled_end = $5,
           announce = COALESCE($6, announce)
         WHERE id = $1
-        RETURNING *
+        RETURNING ${MAINTENANCE_COLUMNS}
       `, [id, title || null, description !== undefined ? description : null, start, end,
           announce !== undefined ? announce : null]);
       await logAdminAction(req.user!.id, 'maintenance_updated', { maintenanceId: id }, client);

@@ -15,8 +15,9 @@ import { autoCreateIncident, autoResolveIncident } from '../lib/incidents';
 import { issueSession, clearSession, SESSION_COOKIE } from '../lib/authCookies';
 import { signSession, revokeSessionToken } from '../lib/session';
 import { passwordLoginEnabled, claimAccountCheck } from '../lib/loginThrottle';
-import { isKnownPlaceholderPassword } from '../lib/passwordPolicy';
+import { isKnownPlaceholderPassword, hasControlCharacters } from '../lib/passwordPolicy';
 import { ssoErrorUrl } from '../lib/ssoError';
+import { startSsoFlow, ssoFlowBinding, endSsoFlow } from '../lib/ssoFlow';
 import { isTurnstileConfigured, verifyTurnstile } from '../lib/turnstile';
 
 const router = Router();
@@ -34,6 +35,7 @@ router.get('/cas/login', (req, res) => {
   if (!cas.isCasConfigured()) {
     return res.status(503).json({ error: 'CAS SSO is not configured' });
   }
+  startSsoFlow(res);
   res.redirect(cas.getLoginUrl());
 });
 
@@ -46,6 +48,11 @@ router.get('/cas/callback', async (req, res) => {
     const ticket = req.query.ticket as string;
     if (!ticket) {
       return res.redirect(ssoErrorUrl(adminPath, 'failed'));
+    }
+    // Only finish a sign-in this browser started (lib/ssoFlow.ts).
+    const binding = ssoFlowBinding(req);
+    if (!binding) {
+      return res.redirect(ssoErrorUrl(adminPath, 'expired'));
     }
 
     const result = await cas.validateTicket(ticket);
@@ -63,7 +70,7 @@ router.get('/cas/callback', async (req, res) => {
 
     // Issue a one-time code and redirect with ONLY the code. The JWT is never
     // placed in the URL — the frontend exchanges the code at /auth/exchange.
-    const code = await issueAuthCode(result.user.id);
+    const code = await issueAuthCode(result.user.id, binding);
     res.redirect(`${adminPath}?code=${encodeURIComponent(code)}`);
   } catch (err) {
     console.error('CAS callback error:', err);
@@ -101,8 +108,16 @@ router.post('/auth/exchange', [
 
     const { code } = req.body;
 
-    // Atomic single-use consume; null => invalid/expired/replayed.
-    const user = await consumeAuthCode(code);
+    // The code is only redeemable by the browser that started the sign-in
+    // (lib/ssoFlow.ts). Either way, this browser's flow is over.
+    const binding = ssoFlowBinding(req);
+    endSsoFlow(res);
+    if (!binding) {
+      return res.status(400).json({ error: 'No sign-in was started in this browser' });
+    }
+
+    // Atomic single-use consume; null => invalid/expired/replayed/other browser.
+    const user = await consumeAuthCode(code, binding);
     if (!user) {
       return res.status(400).json({ error: 'Invalid or expired code' });
     }
@@ -211,9 +226,9 @@ router.post('/login', (req: Request, res: Response, next: NextFunction) => {
     const user = result.rows[0];
     const storedHash: string | null = user?.hashed_password || null;
     const validPassword = await bcrypt.compare(password, storedHash || DUMMY_PASSWORD_HASH);
-    // A well-known placeholder is never a valid password, even if an account
-    // was seeded with it by an older version.
-    if (!user || !storedHash || !validPassword || isKnownPlaceholderPassword(password)) {
+    // A well-known placeholder, or any input with control characters (which
+    // bcrypt can treat as equal to a placeholder), is never a valid password.
+    if (!user || !storedHash || !validPassword || isKnownPlaceholderPassword(password) || hasControlCharacters(password)) {
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 
